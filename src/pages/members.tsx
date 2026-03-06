@@ -1,0 +1,659 @@
+import { useEffect, useState, useMemo } from "react";
+import axios from "axios";
+import Swal from "sweetalert2";
+import "sweetalert2/dist/sweetalert2.min.css";
+import {
+  Search,
+  ChevronLeft,
+  ChevronRight,
+  Users,
+  RefreshCw,
+  MoreHorizontal,
+  ShieldCheck,
+  Mail,
+  Phone,
+  MapPin,
+  Music,
+  X,
+  Layers,
+  Loader2
+} from "lucide-react";
+import { motion, AnimatePresence } from "framer-motion";
+import DashboardLoader from "@/lib/loader";
+
+// --- Types ---
+interface MemberDto {
+  id: number;
+  full_name: string;
+  e_kanisa_number?: string;
+  role?: string;
+  group_names?: string[];
+  region?: string;
+  presbytery?: string;
+  parish?: string;
+  district?: string;
+  congregation: string;
+  telephone?: string;
+  email?: string;
+  is_active?: boolean;
+  profile_image_url?: string;
+}
+
+interface PaginatedResponse<T> {
+  data: T[];
+  current_page: number;
+  last_page: number;
+  per_page: number;
+  total: number;
+}
+
+// --- Helpers ---
+const getGroupColor = (name: string) => {
+  const variants = [
+    "bg-blue-50 text-blue-900 border-blue-200 dark:bg-blue-900/30 dark:text-blue-300 dark:border-blue-800/50",
+    "bg-slate-100 text-slate-800 border-slate-300 dark:bg-slate-800 dark:text-slate-300 dark:border-slate-700",
+    "bg-blue-100 text-blue-950 border-blue-300 dark:bg-blue-800 dark:text-blue-100 dark:border-blue-700",
+    "bg-slate-50 text-slate-900 border-slate-200 dark:bg-slate-800/50 dark:text-slate-200 dark:border-slate-700",
+  ];
+  let hash = 0;
+  for (let i = 0; i < name.length; i++) hash = name.charCodeAt(i) + ((hash << 5) - hash);
+  return variants[Math.abs(hash) % variants.length];
+};
+
+const getGroupIcon = (name: string) => {
+  const n = name.toLowerCase();
+  if (n.includes("choir") || n.includes("worship")) return <Music className="w-3 h-3 mr-1.5" />;
+  if (n.includes("youth") || n.includes("men") || n.includes("women")) return <Users className="w-3 h-3 mr-1.5" />;
+  return <Layers className="w-3 h-3 mr-1.5" />;
+};
+
+// --- Sub-Components ---
+
+const GroupTags = ({ groups, onClick }: { groups?: string[]; onClick: () => void }) => {
+  if (!groups || groups.length === 0) {
+    return <span className="text-slate-400 dark:text-slate-500 text-xs italic">No groups</span>;
+  }
+
+  const visibleGroups = groups.slice(0, 2);
+  const hiddenCount = groups.length - 2;
+
+  return (
+    <div
+      onClick={onClick}
+      className="flex flex-wrap items-center gap-2 cursor-pointer hover:bg-slate-100 dark:hover:bg-slate-800 p-2 -m-2 rounded-lg transition-colors group"
+    >
+      {visibleGroups.map((g, i) => (
+        <span
+          key={i}
+          className={`flex items-center px-2.5 py-1 text-[11px] font-bold rounded-md border ${getGroupColor(g)}`}
+        >
+          {getGroupIcon(g)}
+          {g}
+        </span>
+      ))}
+
+      {hiddenCount > 0 && (
+        <motion.div
+          whileHover={{ scale: 1.05 }}
+          className="flex items-center justify-center px-2 py-1 rounded-md bg-blue-900 dark:bg-blue-700 text-white text-[10px] font-bold border border-blue-800 dark:border-blue-600"
+        >
+          +{hiddenCount} more
+        </motion.div>
+      )}
+    </div>
+  );
+};
+
+const GroupDetailsModal = ({ member, onClose }: { member: MemberDto | null; onClose: () => void }) => {
+  if (!member) return null;
+
+  return (
+    <div className="fixed inset-0 z-50 flex items-center justify-center px-4">
+      <motion.div
+        initial={{ opacity: 0 }}
+        animate={{ opacity: 1 }}
+        exit={{ opacity: 0 }}
+        onClick={onClose}
+        className="absolute inset-0 bg-slate-900/60 dark:bg-slate-950/80 backdrop-blur-sm"
+      />
+
+      <motion.div
+        initial={{ scale: 0.8, opacity: 0, y: 20, rotateX: 10 }}
+        animate={{ scale: 1, opacity: 1, y: 0, rotateX: 0 }}
+        exit={{ scale: 0.9, opacity: 0, y: 20 }}
+        transition={{ type: "spring", stiffness: 300, damping: 20 }}
+        className="relative w-full max-w-md bg-white dark:bg-slate-900 rounded-2xl shadow-2xl overflow-hidden border border-slate-200 dark:border-slate-800"
+      >
+        <div className="bg-blue-950 dark:bg-blue-900 p-6 text-white relative overflow-hidden transition-colors">
+          <div className="absolute top-0 right-0 p-4 opacity-5 transform translate-x-4 -translate-y-4">
+            <Users size={120} />
+          </div>
+
+          <button
+            onClick={onClose}
+            className="absolute top-4 right-4 p-2 bg-white/10 hover:bg-white/20 rounded-full transition-colors"
+          >
+            <X className="w-5 h-5 text-white" />
+          </button>
+
+          <h3 className="text-2xl font-bold relative z-10">{member.full_name}</h3>
+          <p className="text-blue-200 dark:text-blue-300 text-sm mt-1 relative z-10 flex items-center gap-2">
+            <ShieldCheck className="w-4 h-4" />
+            {member.e_kanisa_number || "No ID"}
+          </p>
+        </div>
+
+        <div className="p-6 bg-slate-50 dark:bg-slate-800/50 max-h-[60vh] overflow-y-auto">
+          <h4 className="text-xs font-bold text-slate-500 dark:text-slate-400 lowercase tracking-widest mb-4 border-b border-slate-200 dark:border-slate-700 pb-2">
+            Active Memberships ({member.group_names?.length || 0})
+          </h4>
+
+          <div className="space-y-3">
+            {member.group_names && member.group_names.length > 0 ? (
+              member.group_names.map((group, idx) => (
+                <motion.div
+                  key={idx}
+                  initial={{ opacity: 0, x: -20 }}
+                  animate={{ opacity: 1, x: 0 }}
+                  transition={{ delay: idx * 0.05 }}
+                  className="flex items-center justify-between p-4 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl shadow-sm hover:border-blue-300 dark:hover:border-blue-800 hover:shadow-md transition-all"
+                >
+                  <div className="flex items-center gap-3">
+                    <div className="p-2 rounded-lg bg-blue-50 dark:bg-blue-900/30 text-blue-900 dark:text-blue-400">
+                      {getGroupIcon(group)}
+                    </div>
+                    <span className="font-bold text-slate-800 dark:text-slate-200">{group}</span>
+                  </div>
+                  <div className="w-2 h-2 rounded-full bg-blue-900 dark:bg-blue-500"></div>
+                </motion.div>
+              ))
+            ) : (
+              <div className="text-center py-8 text-slate-400 dark:text-slate-600">
+                No groups assigned to this member.
+              </div>
+            )}
+          </div>
+        </div>
+
+        <div className="p-4 border-t border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 text-center">
+          <button
+            onClick={onClose}
+            className="w-full py-3 bg-blue-950 dark:bg-blue-800 text-white font-bold rounded-xl hover:bg-blue-900 dark:hover:bg-blue-700 transition-colors shadow-lg shadow-blue-950/20"
+          >
+            Close Details
+          </button>
+        </div>
+      </motion.div>
+    </div>
+  );
+};
+
+// --- Main Component ---
+
+const MembersPage = () => {
+  const API_URL = import.meta.env.VITE_API_URL;
+  const [query, setQuery] = useState("");
+  const [page, setPage] = useState(1);
+  const [perPage, setPerPage] = useState(10);
+  const [loading, setLoading] = useState(true);
+  const [rows, setRows] = useState<MemberDto[]>([]);
+  const [total, setTotal] = useState(0);
+  const [activeGroupMember, setActiveGroupMember] = useState<MemberDto | null>(null);
+  const [isFirstLoad, setIsFirstLoad] = useState(true);
+
+  const roles = ["member", "deacon", "elder", "pastor", "secretary", "treasurer", "choir_leader", "group_leader", "chairman"];
+
+  const token = useMemo(() => (typeof window !== "undefined" ? localStorage.getItem("token") : null), []);
+
+  const fetchMembers = async () => {
+    if (!token) return;
+    setLoading(true);
+    try {
+      const url = `${API_URL}/admin/members?q=${encodeURIComponent(query)}&page=${page}&per_page=${perPage}`;
+      const res = await axios.get<PaginatedResponse<MemberDto>>(url, {
+        headers: { Authorization: `Bearer ${token}` },
+      });
+      setRows(res.data.data);
+      setTotal(res.data.total);
+    } catch (e) {
+      console.error("Fetch Error", e);
+    } finally {
+      setLoading(false);
+      if (isFirstLoad) setIsFirstLoad(false);
+    }
+  };
+
+  useEffect(() => {
+    const handler = setTimeout(() => fetchMembers(), 400);
+    return () => clearTimeout(handler);
+  }, [query, page, perPage]);
+
+  const totalPages = Math.max(1, Math.ceil(total / perPage));
+
+  const updateRole = async (member: MemberDto, newRole: string) => {
+    const prevRole = member.role || "member";
+    const API_URL = import.meta.env.VITE_API_URL;
+    const token = typeof window !== 'undefined' ? localStorage.getItem('token') : null;
+    const headers = { Authorization: `Bearer ${token}` };
+
+    if (newRole === 'group_leader') {
+      try {
+        const groupsRes = await axios.get(`${API_URL}/groups`, { headers });
+        const groups = groupsRes.data?.groups || [];
+
+        if (groups.length === 0) {
+          Swal.fire({
+            icon: "error",
+            title: "No Groups Available",
+            text: "Please create groups first before assigning group leaders.",
+            confirmButtonColor: "#172554"
+          });
+          return;
+        }
+
+        const memberGroupNames = member.group_names || [];
+        const groupOptions = groups.map((g: any) => {
+          const isMember = memberGroupNames.includes(g.name);
+          return `
+            <div style="display: flex; align-items: center; justify-content: flex-start; margin-bottom: 8px; text-align: left;">
+              <input type="checkbox" id="group_${g.id}" value="${g.id}" class="group-checkbox" ${!isMember ? 'disabled' : ''} style="margin-right: 10px; transform: scale(1.2);">
+              <label for="group_${g.id}" style="cursor: ${!isMember ? 'not-allowed' : 'pointer'}; color: ${!isMember ? '#94a3b8' : '#1e293b'}; opacity: ${!isMember ? '0.6' : '1'}; width: 100%;">
+                ${g.name} ${!isMember ? '<span style="font-size: 0.8em; color: #ef4444; font-style: italic;">(Not a member)</span>' : ''}
+              </label>
+            </div>
+          `;
+        }).join('');
+
+        const result = await Swal.fire({
+          title: `<span class="text-xl font-bold text-slate-800">Assign Group Leader Role</span>`,
+          html: `
+            <p class="text-slate-600 mb-4">Change <b>${member.full_name}</b> to <span class="font-mono text-xs bg-blue-50 text-blue-900 p-1 rounded">${newRole}</span>?</p>
+            <p class="text-xs text-slate-500 mb-3">Select one or more groups this leader will manage.<br>Member must belong to the selected groups.</p>
+            <div style="max-height: 200px; overflow-y: auto; padding: 10px; border: 1px solid #e2e8f0; border-radius: 8px; background: #f8fafc;">
+              ${groupOptions}
+            </div>
+          `,
+          icon: "question",
+          showCancelButton: true,
+          confirmButtonText: "Confirm Assignment",
+          confirmButtonColor: "#172554",
+          cancelButtonColor: "#94a3b8",
+          background: "#fff",
+          customClass: { popup: "rounded-2xl" },
+          preConfirm: () => {
+            const checkboxes = document.querySelectorAll('.group-checkbox:checked');
+            const selectedIds: number[] = [];
+            checkboxes.forEach((cb: any) => selectedIds.push(parseInt(cb.value)));
+
+            if (selectedIds.length === 0) {
+              Swal.showValidationMessage('Please select at least one group');
+              return false;
+            }
+            return selectedIds;
+          }
+        });
+
+        if (!result.isConfirmed || !result.value) return;
+
+        const selectedGroupIds = result.value as number[];
+
+        try {
+          await axios.put(
+            `${API_URL}/admin/members/${member.id}`,
+            { role: newRole, assigned_group_ids: selectedGroupIds },
+            { headers }
+          );
+          setRows((prev) => prev.map((r) => (r.id === member.id ? { ...r, role: newRole } : r)));
+          Swal.fire({
+            icon: "success",
+            title: "Role Updated",
+            text: `${member.full_name} is now a Group Leader for ${selectedGroupIds.length} group(s).`,
+            timer: 2000,
+            showConfirmButton: false,
+            toast: true,
+            position: 'top-end'
+          });
+        } catch (error: any) {
+          Swal.fire({
+            icon: "error",
+            title: "Update Failed",
+            text: error?.response?.data?.message || "Failed to update role.",
+            confirmButtonColor: "#172554"
+          });
+        }
+      } catch (error: any) {
+        Swal.fire({
+          icon: "error",
+          title: "Error",
+          text: error?.response?.data?.message || "Failed to load groups",
+          confirmButtonColor: "#172554"
+        });
+      }
+    } else {
+      const confirm = await Swal.fire({
+        title: `<span class="text-xl font-bold text-slate-800">Update Role?</span>`,
+        html: `<p class="text-slate-600">Change <b>${member.full_name}</b> from <span class="font-mono text-xs bg-slate-100 p-1 rounded">${prevRole}</span> to <span class="font-mono text-xs bg-blue-50 text-blue-900 p-1 rounded">${newRole}</span>?</p>`,
+        icon: "question",
+        showCancelButton: true,
+        confirmButtonText: "Confirm Change",
+        confirmButtonColor: "#172554",
+        cancelButtonColor: "#94a3b8",
+        background: "#fff",
+        customClass: { popup: "rounded-2xl" }
+      });
+
+      if (!confirm.isConfirmed) return;
+
+      try {
+        await axios.put(`${API_URL}/admin/members/${member.id}`, { role: newRole }, { headers });
+        setRows((prev) => prev.map((r) => (r.id === member.id ? { ...r, role: newRole } : r)));
+        Swal.fire({ icon: "success", title: "Role Updated", timer: 1500, showConfirmButton: false, toast: true, position: 'top-end' });
+      } catch {
+        // Revert handled locally
+      }
+    }
+  };
+
+  const toggleStatus = async (member: MemberDto) => {
+    const API_URL = import.meta.env.VITE_API_URL;
+    const token = typeof window !== 'undefined' ? localStorage.getItem('token') : null;
+    const headers = { Authorization: `Bearer ${token}` };
+    const newStatus = !member.is_active;
+
+    const confirm = await Swal.fire({
+      title: `<span class="text-xl font-bold text-slate-800">${newStatus ? 'Enable' : 'Disable'} Account?</span>`,
+      text: `Are you sure you want to ${newStatus ? 'enable' : 'disable'} ${member.full_name}'s access to the mobile app?`,
+      icon: "warning",
+      showCancelButton: true,
+      confirmButtonText: "Yes, Update",
+      confirmButtonColor: newStatus ? "#16a34a" : "#dc2626",
+      cancelButtonColor: "#94a3b8",
+      background: "#fff",
+      customClass: { popup: "rounded-2xl" }
+    });
+
+    if (!confirm.isConfirmed) return;
+
+    try {
+      await axios.put(`${API_URL}/admin/members/${member.id}`, { is_active: newStatus }, { headers });
+      setRows((prev) => prev.map((r) => (r.id === member.id ? { ...r, is_active: newStatus } : r)));
+      Swal.fire({
+        icon: "success",
+        title: `Account ${newStatus ? 'Enabled' : 'Disabled'}`,
+        timer: 1500,
+        showConfirmButton: false,
+        toast: true,
+        position: 'top-end'
+      });
+    } catch (error: any) {
+      Swal.fire({
+        icon: "error",
+        title: "Update Failed",
+        text: error?.response?.data?.message || "Failed to update status",
+        confirmButtonColor: "#172554"
+      });
+    }
+  };
+
+  if (isFirstLoad && loading) {
+    return (
+      <div className="min-h-screen flex flex-col items-center justify-center bg-slate-50 dark:bg-slate-950 transition-colors">
+        <DashboardLoader
+          title="Loading Directory"
+          subtitle="Fetching member records..."
+        />
+      </div>
+    );
+  }
+
+  return (
+    <div className="p-6 md:p-10 bg-slate-50 dark:bg-slate-950 min-h-screen font-sans text-slate-900 dark:text-slate-100 transition-colors">
+
+      {/* Modal for Groups */}
+      <AnimatePresence>
+        {activeGroupMember && (
+          <GroupDetailsModal
+            member={activeGroupMember}
+            onClose={() => setActiveGroupMember(null)}
+          />
+        )}
+      </AnimatePresence>
+
+      {/* --- Header Section --- */}
+      <div className="flex flex-col md:flex-row justify-between items-start md:items-center mb-10 gap-4">
+        <motion.div
+          initial={{ opacity: 0, x: -20 }}
+          animate={{ opacity: 1, x: 0 }}
+        >
+          <div className="flex items-center gap-3 mb-1">
+            <div className="p-2.5 bg-blue-950 dark:bg-blue-900 text-white rounded-xl shadow-sm">
+              <Users className="w-6 h-6" />
+            </div>
+            <h1 className="text-2xl font-bold tracking-tight text-slate-900 dark:text-white">Directory Management</h1>
+          </div>
+          <p className="text-slate-500 dark:text-slate-400 text-sm ml-1">View and manage congregation members</p>
+        </motion.div>
+
+        <div className="flex flex-col sm:flex-row gap-3 w-full md:w-auto">
+          <div className="relative group">
+            <Search className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400 dark:text-slate-500 w-4 h-4 group-focus-within:text-blue-900 dark:group-focus-within:text-blue-400 transition-colors" />
+            <input
+              value={query}
+              onChange={(e) => setQuery(e.target.value)}
+              placeholder="Search members..."
+              className="pl-10 pr-4 py-2.5 w-full sm:w-72 bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-800 rounded-xl shadow-sm focus:ring-2 focus:ring-blue-900/20 dark:focus:ring-blue-400/20 focus:border-blue-900 dark:focus:border-blue-700 transition-all outline-none text-slate-700 dark:text-slate-200"
+            />
+          </div>
+          <button
+            onClick={fetchMembers}
+            className="flex items-center justify-center gap-2 px-4 py-2.5 bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-800 text-slate-700 dark:text-slate-300 rounded-xl hover:bg-slate-50 dark:hover:bg-slate-800 hover:border-blue-900 dark:hover:border-blue-700 hover:text-blue-900 dark:hover:text-blue-400 transition-all shadow-sm active:scale-95"
+          >
+            {loading ? (
+              <Loader2 className="w-4 h-4 animate-spin text-blue-900 dark:text-blue-400" />
+            ) : (
+              <RefreshCw className="w-4 h-4" />
+            )}
+          </button>
+        </div>
+      </div>
+
+      {/* --- Data Display --- */}
+      <div className="overflow-x-auto pb-4">
+        <table className="min-w-full border-separate border-spacing-y-3">
+          <thead>
+            <tr className="text-xs font-bold text-slate-500 dark:text-slate-400 normal tracking-wider">
+              <th className="px-4 pb-2 text-left">Member Profile</th>
+              <th className="px-4 pb-2 text-left">Role</th>
+              <th className="px-4 pb-2 text-left"> Account Status</th>
+              <th className="px-4 pb-2 text-left w-64">Groups & Ministries</th>
+              <th className="px-4 pb-2 text-left">Location</th>
+              <th className="px-4 pb-2 text-left">Contact Info</th>
+            </tr>
+          </thead>
+          <tbody className="relative">
+            {loading && !isFirstLoad ? (
+              [...Array(5)].map((_, i) => (
+                <tr key={i}>
+                  <td colSpan={5} className="px-4 py-2">
+                    <div className="h-24 bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 p-4 flex items-center gap-4 shadow-sm">
+                      <div className="w-10 h-10 bg-slate-200 dark:bg-slate-800 rounded-full animate-pulse" />
+                      <div className="flex-1 space-y-2">
+                        <div className="h-4 bg-slate-200 dark:bg-slate-800 rounded w-1/4 animate-pulse" />
+                        <div className="h-3 bg-slate-200 dark:bg-slate-800 rounded w-1/3 animate-pulse" />
+                      </div>
+                    </div>
+                  </td>
+                </tr>
+              ))
+            ) : (
+              <AnimatePresence mode="popLayout">
+                {rows.map((m, i) => (
+                  <motion.tr
+                    key={m.id}
+                    initial={{ opacity: 0, y: 10 }}
+                    animate={{ opacity: 1, y: 0 }}
+                    exit={{ opacity: 0, scale: 0.95 }}
+                    transition={{ delay: i * 0.05 }}
+                    className="group relative bg-white dark:bg-slate-900 rounded-2xl shadow-sm border border-slate-200 dark:border-slate-800 hover:shadow-md dark:hover:border-blue-900/30 transition-all duration-300"
+                  >
+                    <td className="p-4 rounded-l-2xl">
+                      <div className="flex items-center gap-4">
+                        <div className="relative">
+                          <div className="w-16 h-16 rounded-full overflow-hidden border-2 border-amber-500 shadow-sm ring-4 ring-amber-100 dark:ring-amber-900/30">
+                            {m.profile_image_url ? (
+                              <img
+                                src={m.profile_image_url}
+                                draggable={false}
+                                alt={m.full_name}
+                                className="w-full h-full object-cover"
+                                onError={(e) => {
+                                  (e.target as HTMLImageElement).src =
+                                    `https://ui-avatars.com/api/?name=${encodeURIComponent(m.full_name)}&background=0A1F44&color=fff`;
+                                }}
+                              />
+                            ) : (
+                              <img
+                                src={`https://ui-avatars.com/api/?name=${encodeURIComponent(m.full_name)}&background=0A1F44&color=fff`}
+                                alt={m.full_name}
+                                className="w-full h-full object-cover"
+                              />
+                            )}
+                          </div>
+
+                          {m.role && m.role !== 'member' && (
+                            <div className="absolute -bottom-1 -right-1 bg-blue-950 text-white p-0.5 rounded shadow-sm">
+                              <ShieldCheck className="w-3 h-3" />
+                            </div>
+                          )}
+                        </div>
+                        <div>
+                          <div className="font-bold text-slate-900 dark:text-slate-100 text-[15px]">{m.full_name}</div>
+                          <div className="text-xs text-slate-500 dark:text-slate-400 font-mono flex items-center gap-1">
+                            {m.e_kanisa_number || "N/A"}
+                          </div>
+                        </div>
+                      </div>
+                    </td>
+
+                    <td className="p-4">
+                      <div className="relative inline-block">
+                        <select
+                          value={m.role || "member"}
+                          onChange={(e) => updateRole(m, e.target.value)}
+                          className="appearance-none cursor-pointer pl-3 pr-8 py-1.5 text-xs font-bold normal tracking-wide rounded-lg bg-slate-50 dark:bg-slate-800 text-slate-700 dark:text-slate-300 border border-slate-300 dark:border-slate-700 hover:border-blue-900 dark:hover:border-blue-500 hover:bg-white dark:hover:bg-slate-700 hover:text-blue-900 dark:hover:text-white transition-all outline-none focus:ring-2 focus:ring-blue-900/20"
+                        >
+                          {roles.map((r) => (
+                            <option key={r} value={r} className="dark:bg-slate-900">
+                              {r.replace("_", " ")}
+                            </option>
+                          ))}
+                        </select>
+                        <div className="pointer-events-none absolute inset-y-0 right-0 flex items-center px-2 text-slate-400">
+                          <MoreHorizontal className="h-3 w-3" />
+                        </div>
+                      </div>
+                    </td>
+
+                    <td className="p-4">
+                      <button
+                        onClick={() => toggleStatus(m)}
+                        className={`flex items-center gap-2 px-3 py-1.5 rounded-lg text-[10px] font-bold normal transition-all ${m.is_active === false
+                          ? 'bg-red-50 text-red-600 border border-red-200 hover:bg-red-100'
+                          : 'bg-green-50 text-green-700 border border-green-200 hover:bg-green-100'
+                          }`}
+                      >
+                        <div className={`w-1.5 h-1.5 rounded-full ${m.is_active === false ? 'bg-red-600' : 'bg-green-600'}`} />
+                        {m.is_active === false ? 'Disabled' : 'Active'}
+                      </button>
+                    </td>
+
+                    <td className="p-4">
+                      <GroupTags
+                        groups={m.group_names}
+                        onClick={() => setActiveGroupMember(m)}
+                      />
+                    </td>
+
+                    <td className="p-4">
+                      <div className="flex flex-col gap-1">
+                        <div className="flex items-center text-xs font-medium text-slate-800 dark:text-slate-200">
+                          <MapPin className="w-3 h-3 mr-1 text-slate-400 dark:text-slate-500" />
+                          {m.congregation}
+                        </div>
+                        <div className="text-[11px] text-slate-500 dark:text-slate-400 pl-4">
+                          {m.district || "No District"} • {m.region || "No Region"}
+                        </div>
+                      </div>
+                    </td>
+
+                    <td className="p-4 rounded-r-2xl">
+                      <div className="flex flex-col gap-1.5">
+                        <div className="flex items-center text-xs text-slate-600 dark:text-slate-400">
+                          <Phone className="w-3 h-3 mr-2 text-slate-400 dark:text-slate-500" />
+                          {m.telephone || "-"}
+                        </div>
+                        <div className="flex items-center text-xs text-slate-600 dark:text-slate-400">
+                          <Mail className="w-3 h-3 mr-2 text-slate-400 dark:text-slate-500" />
+                          <span className="truncate max-w-[120px]" title={m.email}>{m.email || "-"}</span>
+                        </div>
+                      </div>
+                    </td>
+                  </motion.tr>
+                ))}
+              </AnimatePresence>
+            )}
+          </tbody>
+        </table>
+
+        {!loading && rows.length === 0 && (
+          <div className="text-center py-20">
+            <div className="inline-flex p-4 rounded-full bg-slate-100 dark:bg-slate-800 text-slate-400 dark:text-slate-600 mb-4">
+              <Search className="w-8 h-8" />
+            </div>
+            <h3 className="text-lg font-medium text-slate-900 dark:text-slate-100">No members found</h3>
+            <p className="text-slate-500 dark:text-slate-500 text-sm mt-1">Try adjusting your search or filters.</p>
+          </div>
+        )}
+      </div>
+
+      {/* --- Footer / Pagination --- */}
+      <div className="flex flex-col sm:flex-row justify-between items-center gap-4 mt-2 px-2">
+        <div className="text-sm text-slate-500 dark:text-slate-400 font-medium">
+          Showing <span className="text-slate-900 dark:text-slate-100 font-bold">{rows.length}</span> of <span className="text-slate-900 dark:text-slate-100 font-bold">{total}</span> members
+        </div>
+
+        <div className="flex items-center gap-4">
+          <select
+            value={perPage}
+            onChange={(e) => { setPerPage(Number(e.target.value)); setPage(1); }}
+            className="bg-transparent text-sm font-medium text-slate-600 dark:text-slate-400 border-none focus:ring-0 cursor-pointer hover:text-blue-900 dark:hover:text-blue-400 transition-colors"
+          >
+            <option value={10} className="dark:bg-slate-900">10 per page</option>
+            <option value={20} className="dark:bg-slate-900">20 per page</option>
+            <option value={50} className="dark:bg-slate-900">50 per page</option>
+          </select>
+
+          <div className="flex items-center gap-1 bg-white dark:bg-slate-900 rounded-lg border border-slate-300 dark:border-slate-800 p-1 shadow-sm transition-colors">
+            <button
+              onClick={() => setPage((p) => Math.max(1, p - 1))}
+              disabled={page <= 1 || loading}
+              className="p-2 rounded-md hover:bg-slate-50 dark:hover:bg-slate-800 disabled:opacity-30 disabled:hover:bg-transparent transition-colors"
+            >
+              <ChevronLeft className="w-4 h-4 text-slate-700 dark:text-slate-300" />
+            </button>
+            <span className="px-3 text-sm font-bold text-slate-900 dark:text-slate-100">{page}</span>
+            <button
+              onClick={() => setPage((p) => Math.min(totalPages, p + 1))}
+              disabled={page >= totalPages || loading}
+              className="p-2 rounded-md hover:bg-slate-50 dark:hover:bg-slate-800 disabled:opacity-30 disabled:hover:bg-transparent transition-colors"
+            >
+              <ChevronRight className="w-4 h-4 text-slate-700 dark:text-slate-300" />
+            </button>
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+};
+
+export default MembersPage;
