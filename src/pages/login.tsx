@@ -83,7 +83,7 @@ function Login() {
             </div>
 
             <h2 className="text-lg font-bold text-[#0A1F44] dark:text-white mt-4 tracking-tight text-center">
-              Admin Gateway
+              Admin Login
             </h2>
             <p className="text-slate-400 font-medium text-[11px] mt-1 text-center">
               Please enter your credentials to access the console.
