@@ -86,7 +86,7 @@ function Login() {
               Admin Login
             </h2>
             <p className="text-slate-400 font-medium text-[11px] mt-1 text-center">
-              Please enter your credentials to access the console.
+              Please enter your credentials to access the dashboard.
             </p>
           </div>
 
