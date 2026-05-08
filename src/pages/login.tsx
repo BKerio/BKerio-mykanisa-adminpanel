@@ -144,7 +144,7 @@ function Login() {
                 <Loader2 className="w-4 h-4 animate-spin" />
               ) : (
                 <span className="flex items-center gap-2 text-xs uppercase tracking-widest">
-                  Authorize & Login
+                  Login
                 </span>
               )}
               {/* Subtle shine effect */}
