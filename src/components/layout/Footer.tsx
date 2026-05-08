@@ -5,7 +5,7 @@ const Footer: React.FC = () => {
     <footer className="w-full shrink-0 border-t border-gray-200 bg-white px-4 py-4 dark:border-gray-700 dark:bg-gray-900">
       <div className="mx-auto max-w-7xl text-center">
         <p className="text-xs text-gray-500 dark:text-gray-400">
-          © {new Date().getFullYear()} Developed by Millenium Solutions East Africa Ltd. All rights reserved.
+          © {new Date().getFullYear()} Developed by Millenium Solutions E.A Ltd. All rights reserved.
         </p>
       </div>
     </footer>
